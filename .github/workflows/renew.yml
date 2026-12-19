@@ -4,7 +4,7 @@ on:
   schedule:
     # 每天 22:00 UTC（北京时间次日 06:00）运行；冷却中脚本会直接判定无需续期
     - cron: '0 22 * * *'
-  workflow_dispatch:
+  workflow_dispatch: {inputs: {use_proxy: {description: 'Use proxy', required: false, type: boolean, default: true}}}
 
 concurrency:
   group: auto-renew-bothosting
@@ -32,7 +32,8 @@ jobs:
           pip install seleniumbase requests
           seleniumbase install chromedriver
 
-      - name: ⚙ 设置代理 (sing-box)
+      - name: ⚙ 设置代理 (sing-box)        
+      if: ${{ inputs.use_proxy != false }}
         
         env:
           NODE_LINK: ${{ secrets.NODE_LINK }}
