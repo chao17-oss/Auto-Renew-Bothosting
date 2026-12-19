@@ -199,7 +199,11 @@ def login(sb):
 
 def main():
     print("启动浏览器...")
-    sb_kwargs = {"uc": True, "test": True, "locale_code": "en-US"}     if str(os.environ.get("IS_PROXY")).lower() == "true":         sb_kwargs["proxy"] = os.environ.get("PROXY_SERVER") or "127.0.0.1:1080"     print("代理挂载:", "proxy" in sb_kwargs)     with SB(**sb_kwargs) as sb:
+    sb_kwargs = {"uc": True, "test": True, "locale_code": "en-US"}
+    if str(os.environ.get("IS_PROXY")).lower() == "true":
+        sb_kwargs["proxy"] = os.environ.get("PROXY_SERVER") or "127.0.0.1:1080"
+    print("代理挂载:", "proxy" in sb_kwargs)
+    with SB(**sb_kwargs) as sb:
         try:
             if not login(sb):
                 save_debug(sb)
