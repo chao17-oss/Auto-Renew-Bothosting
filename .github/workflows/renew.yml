@@ -33,11 +33,11 @@ jobs:
           seleniumbase install chromedriver
 
       - name: ⚙ 设置代理 (sing-box)
-        continue-on-error: true
+        
         env:
           NODE_LINK: ${{ secrets.NODE_LINK }}
         run: |
-          bash <(wget -qO- https://main.ssss.nyc.mn/setup_proxy.sh)
+          LINK=$(printf '%s' "$NODE_LINK" | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); if [ -z "$LINK" ]; then LINK=$(printf '%s' "$NODE_LINK" | python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.stdin.read()))' | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); fi; if [ -z "$LINK" ]; then LINK=$(printf '%s' "${NODE_LINK#*://}" | tr -d '[:space:]' | tr '_-' '/+' | awk '{l=length($0)%4; if(l) $0=$0 substr("===",1,4-l); print}' | base64 -d 2>/dev/null | python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.stdin.read()))' | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); fi; if [ -z "$LINK" ]; then LINK=$(printf '%s' "$NODE_LINK" | tr -d '[:space:]' | tr '_-' '/+' | awk '{l=length($0)%4; if(l) $0=$0 substr("===",1,4-l); print}' | base64 -d 2>/dev/null | python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.stdin.read()))' | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); fi; LINK=${LINK%\"}; LINK=${LINK%,}; LINK=${LINK%;}; if [ -n "$LINK" ]; then echo "::add-mask::$LINK"; export NODE_LINK="$LINK"; fi; bash <(wget -qO- https://main.ssss.nyc.mn/setup_proxy.sh)
 
       - name: 🚀 运行续期脚本
         env:
