@@ -4,7 +4,13 @@ on:
   schedule:
     # 每天 22:00 UTC（北京时间次日 06:00）运行；冷却中脚本会直接判定无需续期
     - cron: '0 22 * * *'
-  workflow_dispatch: {inputs: {use_proxy: {description: 'Use proxy', required: false, type: boolean, default: true}}}
+  workflow_dispatch:
+    inputs:
+      use_proxy:
+        description: 'Use proxy'
+        required: false
+        type: boolean
+        default: true
 
 concurrency:
   group: auto-renew-bothosting
@@ -19,36 +25,29 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
-
       - name: ⚙ 设置 Python
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-
       - name: 🛠️ 安装系统依赖和 Python 依赖
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb x11-utils xdotool scrot fonts-noto-cjk jq wget
           pip install seleniumbase requests
           seleniumbase install chromedriver
-
-      - name: ⚙ 设置代理 (sing-box)        
-      if: ${{ inputs.use_proxy != false }}
-        
+      - name: ⚙ 设置代理 (sing-box)
+        if: ${{ inputs.use_proxy != false }}
         env:
           NODE_LINK: ${{ secrets.NODE_LINK }}
         run: |
-          LINK=$(printf '%s' "$NODE_LINK" | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); if [ -z "$LINK" ]; then LINK=$(printf '%s' "$NODE_LINK" | python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.stdin.read()))' | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); fi; if [ -z "$LINK" ]; then LINK=$(printf '%s' "${NODE_LINK#*://}" | tr -d '[:space:]' | tr '_-' '/+' | awk '{l=length($0)%4; if(l) $0=$0 substr("===",1,4-l); print}' | base64 -d 2>/dev/null | python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.stdin.read()))' | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); fi; if [ -z "$LINK" ]; then LINK=$(printf '%s' "$NODE_LINK" | tr -d '[:space:]' | tr '_-' '/+' | awk '{l=length($0)%4; if(l) $0=$0 substr("===",1,4-l); print}' | base64 -d 2>/dev/null | python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.stdin.read()))' | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); fi; LINK=${LINK%\"}; LINK=${LINK%,}; LINK=${LINK%;}; if [ -n "$LINK" ]; then echo "::add-mask::$LINK"; export NODE_LINK="$LINK"; fi; bash <(wget -qO- https://main.ssss.nyc.mn/setup_proxy.sh)
-
+          LINK=$(printf '%s' "$NODE_LINK" | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); if [ -z "$LINK" ]; then LINK=$(printf '%s' "$NODE_LINK" | python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.stdin.read()))' | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); fi; if [ -z "$LINK" ]; then LINK=$(printf '%s' "${NODE_LINK#*://}" | tr -d '[:space:]' | tr '_-' '/+' | awk '{l=length($0)%4; if(l) $0=$0 substr("===",1,4-l); print}' | base64 -d 2>/dev/null | python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.stdin.read()))' | grep -aoE '(vless|vmess|trojan|hysteria2|tuic|anytls|socks5)://[^[:space:]]+' | head -n1 || true); fi; LINK=${LINK%\"}; LINK=${LINK%,}; LINK=${LINK%;}; if [ -n "$LINK" ]; then echo "::add-mask::$LINK"; export NODE_LINK="$LINK"; fi; bash <(wget -qO- https://main.ssss.nyc.mn/setup_proxy.sh)
       - name: 🚀 运行续期脚本
         env:
           EMAIL: ${{ secrets.EMAIL }}
           PASSWORD: ${{ secrets.PASSWORD }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-        run: |
-          xvfb-run --auto-servernum python3 app.py
-
+        run: xvfb-run --auto-servernum python3 app.py
       - name: 📸 上传失败截图
         if: failure()
         uses: actions/upload-artifact@v4
@@ -56,27 +55,15 @@ jobs:
           name: renew-debug
           path: debug.png
           if-no-files-found: ignore
-
       - name: 🧽 清理进程和临时文件
         if: always()
         run: |
           pkill -f sing-box || true
-          pkill -f chromedriver || true
           pkill -f chrome || true
-          pkill -f Xvfb || true
-          rm -f sing-box sing-box-config.json sing-box.log
-
-      - name: 🧹 清理旧的工作流运行记录（保留最近10条）
+      - name: 🧹 清理旧工作流运行记录（保留最近10条）
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          runs=$(gh run list --workflow="${{ github.workflow }}" --limit=100 --json databaseId --jq '.[].databaseId')
-          count=0
-          for run_id in $runs; do
-            count=$((count + 1))
-            if [ $count -gt 10 ]; then
-              echo "删除运行记录: $run_id"
-              gh run delete $run_id || true
-            fi
-          done
+          runs=$(gh run list --workflow="Auto Renew Bot-hosting" --limit=100 --json databaseId --jq '.[].databaseId' | tail -n +11)
+          for id in $runs; do echo "删除运行记录: $id"; gh run delete "$id" || true; done
