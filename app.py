@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import os, re, sys, time, requests
+import os, random, re, shutil, subprocess, sys, time, requests
 from datetime import date
 from seleniumbase import SB
 
@@ -112,7 +112,7 @@ def solve_turnstile(sb, previous_tokens=None, timeout=90):
             print("人机验证通过（新 token）")
             return True
         try:
-            sb.cdp.click_captcha()
+            click_turnstile(sb)
         except Exception:
             pass
         time.sleep(3)
@@ -182,9 +182,9 @@ def login(sb):
     sb.wait_for_element_visible('input[type="password"]', timeout=30)
     print("填写登录表单...")
     sb.input('input[type="email"]', EMAIL)
-    sb.input('input[type="password"]', PASSWORD)
+    time.sleep(1); sb.input('input[type="password"]', PASSWORD); time.sleep(3)
     prev = turnstile_tokens(sb)
-    if not solve_turnstile(sb, prev):
+    wait_turnstile_present(sb); solved = handle_turnstile(sb); print('人机验证确认通过:' if solved else '人机验证未确认通过，仍尝试提交登录'); if False:
         return False
     time.sleep(1)
     sb.click('button[type="submit"]', timeout=10)
@@ -199,7 +199,7 @@ def login(sb):
 
 def main():
     print("启动浏览器...")
-    sb_kwargs = {"uc": True, "test": True, "locale_code": "en-US"}
+    sb_kwargs = {"uc": True, "headless": False, "locale_code": "en-US", "chromium_arg": "--disable-blink-features=AutomationControlled,--window-size=1365,900,--lang=en-US"}
     if str(os.environ.get("IS_PROXY")).lower() == "true":
         sb_kwargs["proxy"] = os.environ.get("PROXY_SERVER") or "127.0.0.1:1080"
     print("代理挂载:", "proxy" in sb_kwargs)
@@ -291,6 +291,192 @@ def main():
             save_debug(sb)
             notify("续期失败：脚本异常", error=type(e).__name__)
             return 1
+
+if __name__ == "__main__":
+    pass
+
+TURNSTILE_TOKEN_JS = r"""
+(() => {
+  try {
+    if (window.turnstile && typeof window.turnstile.getResponse === 'function') {
+      const v = window.turnstile.getResponse();
+      if (v && String(v).length > 20) return String(v);
+    }
+  } catch (e) {}
+  const sels = ['input[name="cf-turnstile-response"]', 'textarea[name="cf-turnstile-response"]', 'input[name="g-recaptcha-response"]', 'textarea[name="g-recaptcha-response"]'];
+  for (const sel of sels) {
+    for (const el of document.querySelectorAll(sel)) {
+      const v = (el.value || '').trim();
+      if (v.length > 20) return v;
+    }
+  }
+  return '';
+})()
+"""
+
+TURNSTILE_PRESENT_JS = r"""
+(() => {
+  if (document.querySelector('input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"]')) return true;
+  if (document.querySelector('.cf-turnstile, [data-sitekey]')) return true;
+  const iframes = Array.from(document.querySelectorAll('iframe'));
+  return iframes.some(f => (f.src || '').includes('challenges.cloudflare.com') || (f.title || '').toLowerCase().includes('cloudflare'));
+})()
+"""
+
+TURNSTILE_WIDGET_BOX_JS = r"""
+(() => {
+  function visibleBox(el) {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const st = window.getComputedStyle(el);
+    if (r.width < 20 || r.height < 20 || st.display === 'none' || st.visibility === 'hidden') return null;
+    return {x: r.left, y: r.top, width: r.width, height: r.height};
+  }
+  function findWidget() {
+    const candidates = [];
+    document.querySelectorAll('.cf-turnstile, [data-sitekey]').forEach(el => candidates.push(el));
+    document.querySelectorAll('iframe').forEach(el => {
+      const src = el.src || '';
+      const title = (el.title || '').toLowerCase();
+      if (src.includes('challenges.cloudflare.com') || title.includes('cloudflare') || title.includes('challenge')) candidates.push(el);
+    });
+    for (const el of candidates) {
+      const box = visibleBox(el);
+      if (box) return box;
+      if (el.parentElement) {
+        const pbox = visibleBox(el.parentElement);
+        if (pbox) return pbox;
+      }
+    }
+    return null;
+  }
+  function boxFromTokenInput() {
+    const input = document.querySelector('input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"]');
+    let el = input;
+    for (let i = 0; el && i < 8; i++, el = el.parentElement) {
+      const box = visibleBox(el);
+      if (box && box.width >= 200 && box.height >= 40 && box.height <= 160) return box;
+    }
+    return null;
+  }
+  return findWidget() || boxFromTokenInput();
+})()
+"""
+
+
+def turnstile_token(sb):
+    try:
+        return (sb.execute_script(f"return {TURNSTILE_TOKEN_JS}") or "").strip()
+    except Exception:
+        return ""
+
+
+def turnstile_present(sb):
+    try:
+        return bool(sb.execute_script(f"return {TURNSTILE_PRESENT_JS}"))
+    except Exception:
+        return False
+
+
+def wait_turnstile_present(sb, timeout=12):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if turnstile_present(sb):
+            return True
+        time.sleep(0.5)
+    return turnstile_present(sb)
+
+
+def _xdotool_click(x, y):
+    if not shutil.which("xdotool"):
+        return False
+    try:
+        # 分段随机轨迹移动，模拟真人鼠标
+        steps = random.randint(8, 14)
+        sx, sy = random.randint(80, 320), random.randint(80, 260)
+        for i in range(1, steps + 1):
+            t = i / steps
+            ease = t * t * (3 - 2 * t)
+            mx = sx + (x - sx) * ease + random.uniform(-4, 4) * (1 - t)
+            my = sy + (y - sy) * ease + random.uniform(-4, 4) * (1 - t)
+            subprocess.run(["xdotool", "mousemove", str(int(mx)), str(int(my))], check=True, timeout=5)
+            time.sleep(random.uniform(0.03, 0.09))
+        subprocess.run(["xdotool", "mousemove", str(int(x)), str(int(y))], check=True, timeout=5)
+        time.sleep(random.uniform(0.25, 0.5))
+        subprocess.run(["xdotool", "click", "1"], check=True, timeout=5)
+        return True
+    except Exception as e:
+        print(f"xdotool 点击失败: {e}")
+        return False
+
+
+def click_turnstile(sb):
+    try:
+        box = sb.execute_script(f"return {TURNSTILE_WIDGET_BOX_JS}")
+    except Exception:
+        box = None
+    if box:
+        try:
+            sb.execute_script("window.scrollBy(0, arguments[0])", max(0, box["y"] - 160))
+            time.sleep(0.6)
+            box = sb.execute_script(f"return {TURNSTILE_WIDGET_BOX_JS}") or box
+        except Exception:
+            pass
+        x = box["x"] + min(36, max(18, box["width"] * 0.12))
+        y = box["y"] + box["height"] / 2
+        try:
+            win_x = sb.execute_script("return window.screenX || 0") or 0
+            win_y = sb.execute_script("return window.screenY || 0") or 0
+            chrome_h = sb.execute_script("return Math.max(0, window.outerHeight - window.innerHeight)") or 0
+        except Exception:
+            win_x = win_y = chrome_h = 0
+        if _xdotool_click(win_x + x, win_y + chrome_h + y):
+            print("已用 xdotool 点击人机验证框")
+            return True
+        try:
+            sb.cdp.gui_click_element("iframe")
+            print("已用 CDP 点击人机验证 iframe")
+            return True
+        except Exception:
+            pass
+    try:
+        sb.uc_gui_click_captcha()
+        print("已用 uc_gui_click_captcha 点击人机验证")
+        return True
+    except Exception as e:
+        print(f"点击人机验证失败: {e}")
+        return False
+
+
+def handle_turnstile(sb):
+    if not turnstile_present(sb):
+        print("未检测到人机验证组件")
+        return True
+    print("等待人机验证...")
+    start = time.time()
+    if turnstile_token(sb):
+        print("人机验证已自动通过")
+        return True
+    time.sleep(8)
+    if turnstile_token(sb):
+        print("人机验证已自动通过")
+        return True
+    next_click_at = 0
+    while time.time() - start < 90:
+        if turnstile_token(sb):
+            print("人机验证通过")
+            return True
+        now = time.time()
+        if now >= next_click_at:
+            click_turnstile(sb)
+            next_click_at = now + 13
+        time.sleep(1)
+    if turnstile_token(sb):
+        print("人机验证通过")
+        return True
+    print("人机验证超时，未获得 token")
+    return False
+
 
 if __name__ == "__main__":
     sys.exit(main())
