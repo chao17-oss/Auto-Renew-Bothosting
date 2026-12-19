@@ -185,7 +185,7 @@ def login(sb):
     time.sleep(1); sb.input('input[type="password"]', PASSWORD); time.sleep(3)
     prev = turnstile_tokens(sb)
     wait_turnstile_present(sb); solved = handle_turnstile(sb); print('人机验证确认通过:' if solved else '人机验证未确认通过，仍尝试提交登录')
-        if False:
+    if False:
         return False
     time.sleep(1)
     sb.click('button[type="submit"]', timeout=10)
