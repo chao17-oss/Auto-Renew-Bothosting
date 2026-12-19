@@ -546,4 +546,48 @@ def diagnose_turnstile(sb):
 
 
 if __name__ == "__main__":
+    pass
+
+def turnstile_present(sb):
+    try:
+        return bool(sb.execute_script("return !!window.turnstile || !!document.querySelector('input[name=\"cf-turnstile-response\"]')"))
+    except Exception:
+        return False
+
+
+def turnstile_token(sb):
+    try:
+        v = sb.execute_script("try { if (window.turnstile && window.turnstile.getResponse) { const r = window.turnstile.getResponse(); if (r) return r; } } catch (e) {} const el = document.querySelector('input[name=\"cf-turnstile-response\"]'); return el ? el.value : ''")
+        return (v or "").strip()
+    except Exception:
+        return ""
+
+
+def handle_turnstile(sb):
+    print("等待人机验证（无iframe模式）...")
+    start = time.time()
+    time.sleep(8)
+    next_try_at = 0
+    while time.time() - start < 90:
+        if turnstile_token(sb):
+            print("人机验证通过")
+            return True
+        now = time.time()
+        if now >= next_try_at:
+            try:
+                sb.execute_script("try { if (window.turnstile && window.turnstile.execute) window.turnstile.execute(); } catch (e) {}")
+                print("已调用 turnstile.execute()")
+            except Exception:
+                pass
+            click_turnstile(sb)
+            next_try_at = now + 13
+        time.sleep(1)
+    if turnstile_token(sb):
+        print("人机验证通过")
+        return True
+    print("人机验证超时，未获得 token")
+    return False
+
+
+if __name__ == "__main__":
     sys.exit(main())
