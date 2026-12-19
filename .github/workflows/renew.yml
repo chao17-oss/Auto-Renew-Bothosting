@@ -2,16 +2,21 @@ name: Auto Renew Bot-hosting
 
 on:
   schedule:
-    - cron: '00 22 */2 * *' # 每天UTC 1点 (北京时间9点, 一般都会推迟),自行根据服务到期时间调整
+    # 每天 22:00 UTC（北京时间次日 06:00）运行；冷却中脚本会直接判定无需续期
+    - cron: '0 22 * * *'
   workflow_dispatch:
+
+concurrency:
+  group: auto-renew-bothosting
+  cancel-in-progress: false
 
 jobs:
   Renew-bot:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       actions: write
       contents: read
-
     steps:
       - uses: actions/checkout@v6
 
@@ -43,6 +48,14 @@ jobs:
         run: |
           xvfb-run --auto-servernum python3 app.py
 
+      - name: 📸 上传失败截图
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: renew-debug
+          path: debug.png
+          if-no-files-found: ignore
+
       - name: 🧽 清理进程和临时文件
         if: always()
         run: |
@@ -52,7 +65,7 @@ jobs:
           pkill -f Xvfb || true
           rm -f sing-box sing-box-config.json sing-box.log
 
-      - name: 🧹 清理旧的工作流运行记录
+      - name: 🧹 清理旧的工作流运行记录（保留最近10条）
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,7 +74,7 @@ jobs:
           count=0
           for run_id in $runs; do
             count=$((count + 1))
-            if [ $count -gt 1 ]; then
+            if [ $count -gt 10 ]; then
               echo "删除运行记录: $run_id"
               gh run delete $run_id || true
             fi
