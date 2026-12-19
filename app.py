@@ -184,7 +184,7 @@ def login(sb):
     sb.input('input[type="email"]', EMAIL)
     time.sleep(1); sb.input('input[type="password"]', PASSWORD); time.sleep(3)
     prev = turnstile_tokens(sb)
-    wait_turnstile_present(sb); solved = handle_turnstile(sb); print('人机验证确认通过:' if solved else '人机验证未确认通过，仍尝试提交登录')
+    wait_turnstile_present(sb, timeout=30); solved = handle_turnstile(sb) and bool(turnstile_token(sb)); solved = solved or solve_turnstile(sb, set()); print('人机验证确认通过:' if solved else '人机验证未确认通过，仍尝试提交登录')
     if False:
         return False
     time.sleep(1)
