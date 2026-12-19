@@ -184,7 +184,7 @@ def login(sb):
     sb.input('input[type="email"]', EMAIL)
     time.sleep(1); sb.input('input[type="password"]', PASSWORD); time.sleep(3)
     prev = turnstile_tokens(sb)
-    wait_turnstile_present(sb, timeout=30); solved = handle_turnstile(sb) and bool(turnstile_token(sb)); solved = solved or solve_turnstile(sb, set()); print('人机验证确认通过:' if solved else '人机验证未确认通过，仍尝试提交登录')
+    sb.execute_script('window.scrollTo(0, document.body.scrollHeight)'); time.sleep(2); wait_turnstile_present(sb, timeout=30); print('验证组件诊断:', diagnose_turnstile(sb)); solved = handle_turnstile(sb) and bool(turnstile_token(sb)); solved = solved or solve_turnstile(sb, set()); print('人机验证确认通过:' if solved else '人机验证未确认通过，仍尝试提交登录')
     if False:
         return False
     time.sleep(1)
@@ -477,6 +477,72 @@ def handle_turnstile(sb):
         return True
     print("人机验证超时，未获得 token")
     return False
+
+
+if __name__ == "__main__":
+    pass
+
+TURNSTILE_PRESENT_JS = r"""
+(() => {
+  if (window.turnstile) return true;
+  const els = Array.from(document.querySelectorAll('input, textarea, iframe, div, span'));
+  return els.some(el => {
+    const s = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.className || '') + ' ' + (el.src || '') + ' ' + (el.title || '')).toLowerCase();
+    return s.includes('turnstile') || s.includes('captcha') || s.includes('challenges.cloudflare') || el.hasAttribute('data-sitekey');
+  });
+})()
+"""
+
+TURNSTILE_WIDGET_BOX_JS = r"""
+(() => {
+  function visibleBox(el) {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const st = window.getComputedStyle(el);
+    if (r.width < 20 || r.height < 20 || st.display === 'none' || st.visibility === 'hidden') return null;
+    return {x: r.left, y: r.top, width: r.width, height: r.height};
+  }
+  const candidates = [];
+  document.querySelectorAll('iframe, .cf-turnstile, [data-sitekey], div, span').forEach(el => {
+    const s = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.className || '') + ' ' + (el.src || '') + ' ' + (el.title || '')).toLowerCase();
+    if (s.includes('turnstile') || s.includes('captcha') || s.includes('challenges.cloudflare') || el.hasAttribute('data-sitekey')) candidates.push(el);
+  });
+  for (const el of candidates) {
+    const box = visibleBox(el);
+    if (box && box.width >= 150 && box.height >= 30 && box.height <= 200) return box;
+    if (el.parentElement) {
+      const pbox = visibleBox(el.parentElement);
+      if (pbox && pbox.width >= 150 && pbox.height >= 30 && pbox.height <= 200) return pbox;
+    }
+  }
+  for (const f of document.querySelectorAll('iframe')) {
+    const box = visibleBox(f);
+    if (box && box.width >= 200 && box.width <= 420 && box.height >= 40 && box.height <= 120) return box;
+  }
+  const input = document.querySelector('input[name*="turnstile"], textarea[name*="turnstile"], input[name*="captcha"], textarea[name*="captcha"]');
+  let el = input;
+  for (let i = 0; el && i < 8; i++, el = el.parentElement) {
+    const box = visibleBox(el);
+    if (box && box.width >= 200 && box.height >= 40 && box.height <= 160) return box;
+  }
+  return null;
+})()
+"""
+
+
+def diagnose_turnstile(sb):
+    try:
+        return sb.execute_script(r"""
+        const iframes = Array.from(document.querySelectorAll('iframe')).map(f => {
+          const r = f.getBoundingClientRect();
+          return {src: (f.src || '').split('?')[0], title: f.title || '', w: Math.round(r.width), h: Math.round(r.height)};
+        });
+        const inputs = Array.from(document.querySelectorAll('input, textarea')).map(el => ({name: el.name || '', type: el.type || '', id: el.id || ''}));
+        const marked = Array.from(document.querySelectorAll('[class*="turnstile"], [id*="turnstile"], [class*="captcha"], [id*="captcha"], [data-sitekey]')).map(el => el.tagName + '.' + (el.className || '') + '#' + (el.id || ''));
+        return {hasTurnstileObj: !!window.turnstile, iframes: iframes, inputs: inputs, marked: marked.slice(0, 10)};
+        """)
+    except Exception as e:
+        return f"诊断失败: {e}"
 
 
 if __name__ == "__main__":
