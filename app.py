@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import os, re, sys, time, random, requests
+import os, re, sys, time, requests
 from datetime import date
 from seleniumbase import SB
 
@@ -107,26 +107,15 @@ def solve_turnstile(sb, previous_tokens=None, timeout=90):
         return True
     print("等待人机验证...")
     start = time.time()
-    clicked = False
     while time.time() - start < timeout:
         if turnstile_tokens(sb) - previous_tokens:
             print("人机验证通过（新 token）")
             return True
-        if not clicked:
-            try:
-                sb.wait_for_element_visible('iframe[src*="challenges.cloudflare.com"]', timeout=15)
-                rect = js(sb, """const f=document.querySelector('iframe[src*=\"challenges.cloudflare.com\"]');
-                    if(!f) return null; const r=f.getBoundingClientRect();
-                    return {x:r.x,y:r.y,w:r.width,h:r.height};""")
-                if rect and rect.get("w"):
-                    x = rect["x"] + 30 + random.randint(-3, 3)
-                    y = rect["y"] + rect["h"] / 2 + random.randint(-3, 3)
-                    print(f"点击人机验证复选框 ({x:.0f}, {y:.0f})")
-                    sb.uc_click_at_point(x, y)
-                    clicked = True
-            except Exception as e:
-                print(f"人机验证点击异常: {type(e).__name__}")
-        time.sleep(2)
+        try:
+            sb.cdp.click_captcha()
+        except Exception:
+            pass
+        time.sleep(3)
     print("人机验证超时，未获得新 token")
     return False
 
@@ -159,7 +148,7 @@ def click_modal_button(sb):
     return bool(ok)
 
 def log_relevant_lines(sb):
-    keys = ("renew", "续期", "cooldown", "冷却", "error", "失败", "成功", "到期", "expir")
+    keys = ("renew", "续期", "cooldown", "冷却", "error", "失败", "成功", "到期", "expir", "login", "登录")
     for line in body_text(sb).splitlines():
         line = line.strip()
         if line and any(k in line.lower() for k in keys):
@@ -182,33 +171,40 @@ def find_outer_button(sb):
             continue
     return None, ""
 
+def login(sb):
+    sb.uc_open_with_reconnect(f"{BASE_URL}/login", reconnect_time=4)
+    sb.wait_for_ready_state_complete(timeout=30)
+    time.sleep(5)
+    if not sb.is_element_visible('input[type="password"]'):
+        print("点击 Continue with email 进入邮箱登录表单...")
+        sb.click('button[type="submit"]', timeout=10)
+        time.sleep(5)
+    sb.wait_for_element_visible('input[type="password"]', timeout=30)
+    print("填写登录表单...")
+    sb.input('input[type="email"]', EMAIL)
+    sb.input('input[type="password"]', PASSWORD)
+    prev = turnstile_tokens(sb)
+    if not solve_turnstile(sb, prev):
+        return False
+    time.sleep(1)
+    sb.click('button[type="submit"]', timeout=10)
+    print("已提交登录，等待跳转...")
+    time.sleep(10)
+    if "/login" in sb.get_current_url():
+        print("登录失败：仍停留在登录页")
+        log_relevant_lines(sb)
+        return False
+    print("登录成功")
+    return True
+
 def main():
     print("启动浏览器...")
     with SB(uc=True, headless=False, locale="en-US") as sb:
         try:
-            sb.uc_open_with_reconnect(f"{BASE_URL}/login", reconnect_time=4)
-            sb.wait_for_ready_state_complete(timeout=30)
-            time.sleep(3)
-            print("填写登录表单...")
-            sb.type('input[type="email"]', EMAIL)
-            sb.type('input[type="password"]', PASSWORD)
-            prev = turnstile_tokens(sb)
-            if not solve_turnstile(sb, prev):
-                save_debug(sb)
-                notify("续期失败：登录人机验证未通过")
-                return 1
-            time.sleep(1)
-            sb.click('button[type="submit"]', timeout=10)
-            print("已提交登录，等待跳转...")
-            time.sleep(8)
-            if "/login" in sb.get_current_url():
-                print("登录失败：仍停留在登录页")
-                log_relevant_lines(sb)
+            if not login(sb):
                 save_debug(sb)
                 notify("续期失败：登录失败")
                 return 1
-            print("登录成功")
-
             original_expiry = None
             for attempt in (1, 2):
                 print(f"--- 第 {attempt} 次尝试 ---")
@@ -254,7 +250,7 @@ def main():
                     print("弹窗未出现")
                     log_relevant_lines(sb)
                     continue
-                time.sleep(3)
+                time.sleep(5)
                 if not solve_turnstile(sb, prev_tokens):
                     print("弹窗人机验证未通过")
                     log_relevant_lines(sb)
